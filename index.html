@@ -768,5 +768,201 @@ renderScoreboards();
 const savedRound=loadRound();
 if(savedRound){ curSection=savedRound.section; curIndex=savedRound.index; showView('play-view'); renderQuestion(); }
 </script>
+<!-- Floating calculator (shared by every unit test). Canonical copy:
+     ~/.claude/skills/assessment/floating-calculator.html
+     Paste the whole block right before </body>. It shows only while the page's
+     `testActive` flag is true (or always, when the page has no such flag). -->
+<style id="fcalc-style">
+  .fcalc-pill, .fcalc { position: fixed; right: 16px; bottom: 16px; z-index: 70; font-family: var(--font-sans, 'Inter', system-ui, sans-serif); }
+  .fcalc-pill { display: inline-flex; align-items: center; gap: 9px; min-height: 46px; padding: 0 17px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.42); background: linear-gradient(135deg, #4f46e5, #6366f1); color: #fff; font-size: 14px; font-weight: 700; cursor: pointer; box-shadow: 0 12px 28px rgba(79,70,229,0.24), 0 3px 8px rgba(28,25,23,0.12); transition: transform .18s ease, box-shadow .18s ease; }
+  .fcalc-pill:hover { transform: translateY(-2px); box-shadow: 0 16px 34px rgba(79,70,229,0.28), 0 4px 10px rgba(28,25,23,0.14); }
+  .fcalc-pill svg, .fcalc-min svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .fcalc { width: 288px; max-width: calc(100vw - 24px); background: #fff; border: 1px solid var(--borderColor, #E8E0D2); border-radius: 18px; box-shadow: 0 24px 64px rgba(28,25,23,0.18), 0 6px 18px rgba(28,25,23,0.08); padding: 0 12px 12px; overflow: hidden; user-select: none; -webkit-user-select: none; animation: fcalc-in .2s ease-out; }
+  .fcalc[hidden], .fcalc-pill[hidden] { display: none !important; }
+  .fcalc-head { display: flex; align-items: center; justify-content: space-between; min-height: 48px; margin: 0 -12px 10px; padding: 0 10px 0 14px; background: linear-gradient(135deg, #4f46e5, #6366f1); color: #fff; cursor: grab; touch-action: none; }
+  .fcalc-head:active { cursor: grabbing; }
+  .fcalc-title { font-family: var(--font-mono, 'Roboto Mono', monospace); font-size: 10px; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase; color: inherit; }
+  .fcalc-min { width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: rgba(255,255,255,0.12); border-radius: 10px; color: #fff; cursor: pointer; }
+  .fcalc-min:hover { background: rgba(255,255,255,0.22); }
+  .fcalc-screen { background: linear-gradient(145deg, #f7f3ee, #fbfaf8); border: 1px solid var(--borderColor, #E8E0D2); border-radius: 13px; padding: 9px 12px; margin-bottom: 10px; text-align: right; font-family: var(--font-mono, 'Roboto Mono', monospace); font-variant-numeric: tabular-nums; outline: none; box-shadow: inset 0 1px 2px rgba(28,25,23,0.04); }
+  .fcalc-screen:focus-visible { border-color: var(--accentBlue, #6366f1); box-shadow: 0 0 0 3px rgba(99,102,241,0.18); }
+  .fcalc-expr { min-height: 18px; font-size: 13px; color: var(--textSecondary, #57534E); overflow-wrap: anywhere; }
+  .fcalc-out { min-height: 32px; font-size: 24px; font-weight: 700; color: var(--textPrimary, #1C1917); overflow-wrap: anywhere; line-height: 1.3; }
+  .fcalc-out.err { font-size: 15px; color: #b91c1c; }
+  .fcalc sup { font-size: 0.62em; line-height: 0; }
+  .fcalc-keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .fcalc-key { min-height: 44px; border-radius: 10px; border: 1px solid var(--borderColor, #E8E0D2); background: #fff; color: var(--textPrimary, #1C1917); font-family: inherit; font-size: 17px; font-weight: 650; cursor: pointer; padding: 0; box-shadow: 0 1px 2px rgba(28,25,23,0.04); transition: border-color .14s ease, background .14s ease, transform .08s ease; }
+  .fcalc-key:hover { border-color: var(--accentBlue, #6366f1); background: #faf9ff; }
+  .fcalc-key:active { background: var(--bgMain, #F7F3EE); transform: translateY(1px); }
+  .fcalc-key.op { background: rgba(99,102,241,0.09); color: #4f46e5; border-color: rgba(99,102,241,0.30); }
+  .fcalc-key.soft { background: var(--bgMain, #F7F3EE); color: var(--textSecondary, #57534E); font-size: 15px; }
+  .fcalc-key.eq { grid-column: span 2; background: var(--accentBlue, #6366f1); border-color: var(--accentBlue, #6366f1); color: #fff; }
+  .fcalc-key.eq:hover { background: #4f46e5; }
+  .fcalc-key.wide { grid-column: span 2; }
+  .fcalc-key:focus-visible, .fcalc-pill:focus-visible, .fcalc-min:focus-visible { outline: 3px solid rgba(99,102,241,0.45); outline-offset: 1px; }
+  @keyframes fcalc-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .fcalc, .fcalc-pill, .fcalc-key { animation: none; transition: none; } }
+  @media print { .fcalc, .fcalc-pill { display: none !important; } }
+</style>
+<script id="fcalc-script">
+(() => {
+  // ---- math: the same engine as utils/calculator.ts in the Spark Companion ----
+  // Expression characters: digits . + - * / ^ ( ) and E (times ten to the).
+  function calcEvaluate(src) {
+    const s = String(src).replace(/\s+/g, '');
+    let i = 0;
+    const peek = () => s[i];
+    function number() {
+      const m = /^(\d+\.?\d*|\.\d+)(E-?\d+)?/.exec(s.slice(i));
+      if (!m) throw new Error('bad');
+      i += m[0].length;
+      return Number(m[0].replace('E', 'e'));
+    }
+    function atom() {
+      if (peek() === '(') { i++; const v = sum(); if (peek() === ')') i++; return v; }   // a missing ")" closes itself
+      return number();
+    }
+    function power() { const base = atom(); if (peek() === '^') { i++; return Math.pow(base, unary()); } return base; }
+    function unary() { if (peek() === '-') { i++; return -unary(); } return power(); }
+    function product() {
+      let v = unary();
+      for (;;) {
+        if (peek() === '*') { i++; v *= unary(); }
+        else if (peek() === '/') { i++; v /= unary(); }
+        else if (peek() === '(') v *= unary();   // 2(3) means 2 x 3
+        else return v;
+      }
+    }
+    function sum() {
+      let v = product();
+      for (;;) {
+        if (peek() === '+') { i++; v += product(); }
+        else if (peek() === '-') { i++; v -= product(); }
+        else return v;
+      }
+    }
+    if (!s) throw new Error('empty');
+    const v = sum();
+    if (i < s.length || !Number.isFinite(v)) throw new Error('bad');
+    return v;
+  }
+  // { text } for an ordinary number, { mantissa, exponent } for scientific notation.
+  function calcFormat(v) {
+    if (v === 0) return { text: '0' };
+    const abs = Math.abs(v);
+    if (abs >= 1e10 || abs < 1e-4) {
+      const [m, e] = v.toExponential(6).split('e');
+      return { mantissa: String(parseFloat(m)), exponent: String(parseInt(e, 10)) };
+    }
+    return { text: String(parseFloat(v.toPrecision(10))) };
+  }
+  const pretty = e => e.replace(/\*/g, ' × ').replace(/\//g, ' ÷ ').replace(/\+/g, ' + ')
+    .replace(/E/g, '×10^').replace(/-/g, '−');
+
+  // ---- state ----
+  let expr = '';        // what the student is typing
+  let last = null;      // { expr, value } after "="
+  const press = k => {
+    if (k === 'C') { expr = ''; last = null; }
+    else if (k === 'back') { if (last) last = null; else expr = expr.slice(0, -1); }
+    else if (k === '=') {
+      if (!expr) return;
+      try { const value = calcEvaluate(expr); last = { expr, value }; expr = ''; }
+      catch { last = { expr, error: true }; }
+    } else {
+      if (last) {
+        // After "=", an operator keeps working from the answer; anything else starts fresh.
+        const keep = !last.error && '+-*/^E'.includes(k);
+        expr = keep ? String(parseFloat(last.value.toPrecision(12))).replace('e+', 'E').replace('e', 'E') : (last.error ? last.expr : '');
+        last = null;
+      }
+      if (expr.length >= 60) return;
+      expr += k;
+    }
+  };
+
+  // ---- view ----
+  const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="10" x2="8" y2="10"/><line x1="12" y1="10" x2="12" y2="10"/><line x1="16" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="8" y2="14"/><line x1="12" y1="14" x2="12" y2="14"/><line x1="16" y1="14" x2="16" y2="18"/><line x1="8" y1="18" x2="12" y2="18"/></svg>';
+  const KEYS = [
+    ['C', 'C', 'soft', 'Clear'], ['(', '(', 'soft', 'Open parenthesis'], [')', ')', 'soft', 'Close parenthesis'], ['back', '⌫', 'soft', 'Delete'],
+    ['7', '7'], ['8', '8'], ['9', '9'], ['/', '÷', 'op', 'Divide'],
+    ['4', '4'], ['5', '5'], ['6', '6'], ['*', '×', 'op', 'Multiply'],
+    ['1', '1'], ['2', '2'], ['3', '3'], ['-', '−', 'op', 'Minus'],
+    ['0', '0'], ['.', '.', '', 'Decimal point'], ['^', 'x<sup>y</sup>', 'op', 'Exponent'], ['+', '+', 'op', 'Plus'],
+    ['E', '×10<sup>x</sup>', 'op wide', 'Times ten to the power, for scientific notation'], ['=', '=', 'eq', 'Equals']
+  ];
+  const pill = document.createElement('button');
+  pill.type = 'button'; pill.className = 'fcalc-pill'; pill.hidden = true;
+  pill.setAttribute('aria-label', 'Open calculator');
+  pill.innerHTML = ICON + '<span>Calculator</span>';
+  const panel = document.createElement('div');
+  panel.className = 'fcalc'; panel.hidden = true;
+  panel.setAttribute('role', 'group'); panel.setAttribute('aria-label', 'Calculator');
+  panel.innerHTML =
+    '<div class="fcalc-head"><span class="fcalc-title">Calculator</span>' +
+    '<button type="button" class="fcalc-min" aria-label="Minimize calculator"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg></button></div>' +
+    '<div class="fcalc-screen" tabindex="0" role="status" aria-label="Calculator display. Type numbers here."><div class="fcalc-expr"></div><div class="fcalc-out"></div></div>' +
+    '<div class="fcalc-keys">' + KEYS.map(([k, label, cls, aria]) =>
+      '<button type="button" class="fcalc-key ' + (cls || '') + '" data-k="' + k + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + label + '</button>').join('') + '</div>';
+  const exprEl = panel.querySelector('.fcalc-expr'), outEl = panel.querySelector('.fcalc-out'), screen = panel.querySelector('.fcalc-screen');
+  const paint = () => {
+    outEl.classList.remove('err');
+    if (last) {
+      exprEl.textContent = pretty(last.expr) + ' =';
+      if (last.error) { outEl.classList.add('err'); outEl.textContent = 'Check what you typed'; return; }
+      const f = calcFormat(last.value);
+      if (f.text !== undefined) outEl.textContent = f.text.replace('-', '−');
+      else outEl.innerHTML = f.mantissa.replace('-', '−') + ' × 10<sup>' + f.exponent.replace('-', '−') + '</sup>';
+    } else { exprEl.textContent = ''; outEl.textContent = pretty(expr) || '0'; }
+  };
+  panel.querySelector('.fcalc-keys').addEventListener('click', e => {
+    const b = e.target.closest('[data-k]');
+    if (b) { press(b.dataset.k); paint(); screen.focus({ preventScroll: true }); }
+  });
+  panel.querySelector('.fcalc-keys').addEventListener('pointerdown', e => {
+    if (e.target.closest('[data-k]')) e.preventDefault();
+  });
+  screen.addEventListener('keydown', e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const map = { Enter: '=', '=': '=', Backspace: 'back', Delete: 'C', Escape: 'C', x: '*', X: '*', e: 'E', E: 'E' };
+    const k = map[e.key] || (/^[0-9.+\-*/^()]$/.test(e.key) ? e.key : null);
+    if (!k) return;
+    e.preventDefault(); e.stopPropagation();
+    press(k); paint();
+  });
+
+  // ---- minimize, maximize, drag ----
+  let open = false, shown = false, pos = null;
+  const place = () => {
+    if (!pos) { panel.style.left = panel.style.top = ''; panel.style.right = panel.style.bottom = '16px'; return; }
+    const w = panel.offsetWidth || 288, h = panel.offsetHeight || 390;
+    pos.x = Math.max(8, Math.min(window.innerWidth - w - 8, pos.x));
+    pos.y = Math.max(8, Math.min(window.innerHeight - h - 8, pos.y));
+    panel.style.right = panel.style.bottom = 'auto';
+    panel.style.left = pos.x + 'px'; panel.style.top = pos.y + 'px';
+  };
+  const render = () => { pill.hidden = !shown || open; panel.hidden = !shown || !open; if (shown && open) place(); };
+  pill.addEventListener('click', () => { open = true; render(); paint(); screen.focus({ preventScroll: true }); });
+  panel.querySelector('.fcalc-min').addEventListener('click', () => { open = false; render(); pill.focus({ preventScroll: true }); });
+  const head = panel.querySelector('.fcalc-head');
+  head.addEventListener('pointerdown', e => {
+    if (e.target.closest('.fcalc-min')) return;
+    const r = panel.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    head.setPointerCapture(e.pointerId);
+    const move = ev => { pos = { x: ev.clientX - dx, y: ev.clientY - dy }; place(); };
+    const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); head.removeEventListener('pointercancel', up); };
+    head.addEventListener('pointermove', move); head.addEventListener('pointerup', up); head.addEventListener('pointercancel', up);
+  });
+  window.addEventListener('resize', () => { if (shown && open) place(); });
+
+  document.body.append(pill, panel);
+  paint();
+  // Unit tests show the calculator only while the attempt is open.
+  const active = () => { try { return typeof testActive === 'undefined' ? true : !!testActive; } catch { return true; } };
+  const sync = () => { const a = active(); if (a !== shown) { shown = a; if (!a) { open = false; expr = ''; last = null; paint(); } render(); } };
+  sync(); setInterval(sync, 400);
+  window.__fcalc = { evaluate: calcEvaluate, format: calcFormat };
+})();
+</script>
 </body>
 </html>

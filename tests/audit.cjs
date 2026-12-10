@@ -5,7 +5,11 @@ const path=require('node:path');
 
 const root=path.join(__dirname,'..');
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
-const scripts=[...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
+// The shared floating calculator is its own script block; the app itself stays one script.
+const allScripts=[...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
+const scripts=allScripts.filter(m=>!m[0].startsWith('<script id="fcalc-script"'));
+assert.equal(allScripts.length-scripts.length,1,'Expected the floating calculator exactly once');
+assert.ok(html.includes('fcalc-pill'), 'Expected the calculator pill');
 assert.equal(scripts.length,1,'Expected one application script');
 assert.doesNotThrow(()=>new Function(scripts[0][1]),'Application JavaScript must parse');
 
